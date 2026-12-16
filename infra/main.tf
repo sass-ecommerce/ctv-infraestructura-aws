@@ -4,6 +4,15 @@ locals {
     Environment = var.environment
     ManagedBy   = "terraform"
   }
+
+  # Buckets en los que las Lambdas (rol ctv-lambda-role-<env>) pueden leer y
+  # escribir objetos. Uno por ambiente, según var.environment:
+  #   dev  → ctv-bucket-products-dev-01
+  #   prod → ctv-bucket-products-prod-01
+  # Para dar acceso a un bucket nuevo, agregarlo aquí.
+  lambda_s3_bucket_arns = [
+    module.s3_products.bucket_arn,
+  ]
 }
 
 # ---- S3 ----
@@ -75,9 +84,11 @@ module "iam_lambda" {
         Resource = "arn:aws:dynamodb:*:*:table/${var.project}-*-${var.environment}"
       },
       {
-        Effect   = "Allow"
-        Action   = ["s3:GetObject", "s3:PutObject"]
-        Resource = "arn:aws:s3:::${var.project}-*-${var.environment}/*"
+        Effect = "Allow"
+        Action = ["s3:GetObject", "s3:PutObject"]
+        # Buckets explícitos, sin comodines: un patrón como ctv-*-<env> también
+        # alcanzaba el bucket del state de Terraform (ctv-terraform-state-<env>).
+        Resource = [for arn in local.lambda_s3_bucket_arns : "${arn}/*"]
       },
       {
         Effect = "Allow"
