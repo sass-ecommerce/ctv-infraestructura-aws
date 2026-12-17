@@ -11,3 +11,12 @@
 `terraform validate` en la raíz de `infra/` va a fallar por el backend incompleto (falta `bucket`/`key`) incluso con `-backend=false` — es un falso negativo esperado de este repo, no un error real de la configuración. No hay que "arreglarlo" agregando bucket/key dummy ni tocando `backend.tf`.
 
 El plan real (`terraform plan`) se ejecuta en CI, donde sí están las credenciales y el `-backend-config` correcto.
+
+## Tablas DynamoDB (CQRS)
+
+Cada módulo que se migra desde Postgres (backend Nest) tiene dos tablas:
+
+- `ctv-tbl-<entidad>-write-<env>`: fuente de verdad, la escribe solo la Lambda de la API del módulo. PITR y protección contra borrado activados. Su stream (`NEW_AND_OLD_IMAGES`) alimenta a la Lambda que publica los eventos `<entidad>.*` en EventBridge.
+- `ctv-tbl-<entidad>-read-<env>`: proyección para lectura (tienda pública), la escriben solo los consumidores de EventBridge. Se puede reconstruir re-publicando los eventos.
+
+Las tablas sin sufijo (`ctv-tbl-categories-<env>`, etc.) son el modelo de lectura anterior y se eliminan cuando sus Lambdas pasan a la tabla `-read-`. Para eliminar una tabla con `deletion_protection_enabled`, primero hay que desactivarlo en un apply aparte.
