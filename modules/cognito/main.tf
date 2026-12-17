@@ -70,6 +70,11 @@ resource "aws_cognito_user_pool_client" "this" {
 
   generate_secret = false
 
+  # Explicit write list: without it, any user holding an access token with the
+  # aws.cognito.signin.user.admin scope could change every mutable attribute of
+  # their own profile, custom:tenantId included, via UpdateUserAttributes.
+  write_attributes = var.write_attributes
+
   explicit_auth_flows = [
     "ALLOW_USER_PASSWORD_AUTH",
     "ALLOW_USER_SRP_AUTH",

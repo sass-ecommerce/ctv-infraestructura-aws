@@ -13,6 +13,20 @@ locals {
   lambda_s3_bucket_arns = [
     module.s3_products.bucket_arn,
   ]
+
+  # Tablas DynamoDB que las Lambdas pueden leer y escribir. Explícitas: el
+  # patrón anterior table/ctv-*-<env> también alcanzaba la tabla de locks del
+  # state de Terraform (ctv-terraform-state-lock-<env>).
+  lambda_dynamodb_table_arns = [
+    module.dynamodb_users.table_arn,
+    module.dynamodb_products.table_arn,
+    module.dynamodb_collections.table_arn,
+    module.dynamodb_categories.table_arn,
+  ]
+
+  # Parámetros SSM que las Lambdas leen en runtime (p. ej. la URL de Postgres,
+  # SecureString creado a mano en /<env>/ctv/database/postgres-url).
+  lambda_ssm_runtime_parameter_arn = "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/${var.environment}/${var.project}/database/*"
 }
 
 # ---- S3 ----
@@ -81,7 +95,7 @@ module "iam_lambda" {
           "dynamodb:DeleteItem",
           "dynamodb:BatchWriteItem"
         ]
-        Resource = "arn:aws:dynamodb:*:*:table/${var.project}-*-${var.environment}"
+        Resource = local.lambda_dynamodb_table_arns
       },
       {
         Effect = "Allow"
@@ -89,6 +103,20 @@ module "iam_lambda" {
         # Buckets explícitos, sin comodines: un patrón como ctv-*-<env> también
         # alcanzaba el bucket del state de Terraform (ctv-terraform-state-<env>).
         Resource = [for arn in local.lambda_s3_bucket_arns : "${arn}/*"]
+      },
+      {
+        Effect = "Allow"
+        # Publicar eventos de dominio (ctv.categories, ctv.products, ...) en el
+        # bus del ambiente, como hoy hace el backend Nest.
+        Action   = "events:PutEvents"
+        Resource = aws_cloudwatch_event_bus.main.arn
+      },
+      {
+        Effect = "Allow"
+        # Lectura en runtime de secretos de base de datos. SecureString con la
+        # clave administrada aws/ssm: no requiere kms:Decrypt explícito.
+        Action   = "ssm:GetParameter"
+        Resource = local.lambda_ssm_runtime_parameter_arn
       },
       {
         Effect = "Allow"
@@ -147,7 +175,11 @@ module "cognito" {
   oauth_callback_urls      = ["app-chapa-tu-venta://"]
   oauth_logout_urls        = ["app-chapa-tu-venta://"]
   oauth_identity_providers = ["COGNITO", "Google"]
-  tags                     = local.common_tags
+  # Solo lo que escriben signUp (app) y el mapeo de Google. custom:id y
+  # custom:tenantId quedan fuera: los asigna el backend con
+  # AdminUpdateUserAttributes, que no depende de esta lista.
+  write_attributes = ["email", "given_name", "family_name", "name"]
+  tags             = local.common_tags
 }
 
 # Hosted UI (classic) domain, used for federated login (e.g. Google) via OAuth2 authorize/token endpoints.

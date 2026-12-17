@@ -36,3 +36,8 @@ variable "oauth_identity_providers" {
   description = "Identity providers allowed for the OAuth (Hosted UI) flow."
   default     = ["COGNITO"]
 }
+
+variable "write_attributes" {
+  type        = list(string)
+  description = "User attributes the app client may write (SignUp, UpdateUserAttributes, federated attribute mapping). Leave out custom attributes used for authorization (custom:id, custom:tenantId): those are set only through admin APIs (AdminUpdateUserAttributes)."
+}
