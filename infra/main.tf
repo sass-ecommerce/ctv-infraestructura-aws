@@ -24,6 +24,20 @@ locals {
     module.dynamodb_categories.table_arn,
     module.dynamodb_categories_write.table_arn,
     module.dynamodb_categories_read.table_arn,
+    module.dynamodb_users_write.table_arn,
+    module.dynamodb_tenants_write.table_arn,
+    module.dynamodb_tenants_read.table_arn,
+  ]
+
+  # Streams de las tablas de escritura que leen las Lambdas publicadoras
+  # (event source mapping), y sus colas de lotes fallidos.
+  lambda_dynamodb_stream_arns = [
+    module.dynamodb_categories_write.stream_arn,
+    module.dynamodb_tenants_write.stream_arn,
+  ]
+  lambda_stream_dlq_arns = [
+    aws_sqs_queue.categories_stream_dlq.arn,
+    aws_sqs_queue.tenants_stream_dlq.arn,
   ]
 
   # Parámetros SSM que las Lambdas leen en runtime (p. ej. la URL de Postgres,
@@ -104,14 +118,14 @@ module "iam_lambda" {
       },
       {
         Effect = "Allow"
-        # Lectura del stream de la tabla de escritura de categories por la
-        # Lambda publicadora (event source mapping).
+        # Lectura de los streams de las tablas de escritura por las Lambdas
+        # publicadoras (event source mapping).
         Action = [
           "dynamodb:DescribeStream",
           "dynamodb:GetRecords",
           "dynamodb:GetShardIterator"
         ]
-        Resource = module.dynamodb_categories_write.stream_arn
+        Resource = local.lambda_dynamodb_stream_arns
       },
       {
         Effect = "Allow"
@@ -124,7 +138,7 @@ module "iam_lambda" {
         # Destino OnFailure del event source mapping: registra los lotes del
         # stream que agotaron sus reintentos.
         Action   = "sqs:SendMessage"
-        Resource = aws_sqs_queue.categories_stream_dlq.arn
+        Resource = local.lambda_stream_dlq_arns
       },
       {
         Effect = "Allow"
@@ -149,12 +163,17 @@ module "iam_lambda" {
       },
       {
         Effect = "Allow"
-        # Used by the Pre Sign-up trigger to link a new Google identity to an
-        # existing native (email/password) user with the same email, instead of
-        # letting Cognito create a second, disconnected user for that email.
+        # ListUsers y AdminLinkProviderForUser: el trigger Pre Sign-up vincula
+        # una identidad nueva de Google con el usuario nativo (email/contraseña)
+        # del mismo email, en vez de dejar que Cognito cree un segundo usuario.
+        # AdminUpdateUserAttributes: custom:id (triggers Post Confirmation y Post
+        # Authentication), nombres (PATCH /users/me) y custom:tenantId (POST
+        # /tenants). AdminDeleteUser: DELETE /users/me.
         Action = [
           "cognito-idp:ListUsers",
-          "cognito-idp:AdminLinkProviderForUser"
+          "cognito-idp:AdminLinkProviderForUser",
+          "cognito-idp:AdminUpdateUserAttributes",
+          "cognito-idp:AdminDeleteUser"
         ]
         Resource = module.cognito.user_pool_arn
       }
@@ -164,6 +183,9 @@ module "iam_lambda" {
 }
 
 # ---- DynamoDB ----
+# OBSOLETA: copia de usuarios que escribe el backend Nest (users.service.ts) y
+# que nadie lee. La reemplaza dynamodb_users_write; se elimina cuando se quiten
+# los módulos users y tenants de Nest.
 module "dynamodb_users" {
   source     = "../modules/dynamodb"
   table_name = "${var.project}-tbl-users-${var.environment}"
@@ -229,6 +251,48 @@ module "dynamodb_categories_read" {
   tags                        = local.common_tags
 }
 
+# Users — escritura. Sin tabla de lectura: ningún consumidor externo lee
+# usuarios. La escriben lambda-users-v1 y los triggers Post Confirmation y Post
+# Authentication de lambda-cognito-triggers-v1 (mismo formato de ítem):
+#   pk = USER#<userId>  sk = PROFILE  el usuario (borrado lógico con deletedAt)
+#   pk = EMAIL#<email>  sk = EMAIL    reserva del email, única en el sistema
+module "dynamodb_users_write" {
+  source                        = "../modules/dynamodb"
+  table_name                    = "${var.project}-tbl-users-write-${var.environment}"
+  hash_key                      = "pk"
+  range_key                     = "sk"
+  enable_point_in_time_recovery = true
+  deletion_protection_enabled   = true
+  tags                          = local.common_tags
+}
+
+# Tenants — escritura (lambda-tenants-v1):
+#   pk = TENANT#<tenantId>  sk = PROFILE          la tienda
+#   pk = TENANT#<tenantId>  sk = MEMBER#<userId>  miembro y su rol
+#   pk = DOMAIN#<domain>    sk = DOMAIN           reserva del dominio, único en el sistema
+#   pk = USER#<userId>      sk = TENANT           la tienda del usuario (una por usuario)
+# El stream alimenta a la Lambda que publica tenant.* en EventBridge.
+module "dynamodb_tenants_write" {
+  source                        = "../modules/dynamodb"
+  table_name                    = "${var.project}-tbl-tenants-write-${var.environment}"
+  hash_key                      = "pk"
+  range_key                     = "sk"
+  enable_point_in_time_recovery = true
+  deletion_protection_enabled   = true
+  stream_view_type              = "NEW_AND_OLD_IMAGES"
+  tags                          = local.common_tags
+}
+
+# Tenants — lectura (tienda pública, GET /tenants/by-domain). Reemplaza la caché
+# de Redis de Nest. La escribe el consumidor de tenant.* (lambda-users-products-v1).
+module "dynamodb_tenants_read" {
+  source                      = "../modules/dynamodb"
+  table_name                  = "${var.project}-tbl-tenants-read-${var.environment}"
+  hash_key                    = "domain"
+  deletion_protection_enabled = true
+  tags                        = local.common_tags
+}
+
 # ---- SQS (fallidos del stream de categories) ----
 resource "aws_sqs_queue" "categories_stream_dlq" {
   name                      = "${var.project}-sqs-categories-stream-dlq-${var.environment}"
@@ -245,6 +309,29 @@ resource "aws_cloudwatch_metric_alarm" "categories_stream_dlq" {
   namespace           = "AWS/SQS"
   metric_name         = "ApproximateNumberOfMessagesVisible"
   dimensions          = { QueueName = aws_sqs_queue.categories_stream_dlq.name }
+  statistic           = "Maximum"
+  period              = 300
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 0
+  treat_missing_data  = "notBreaching"
+  tags                = local.common_tags
+}
+
+# ---- SQS (fallidos del stream de tenants) ----
+resource "aws_sqs_queue" "tenants_stream_dlq" {
+  name                      = "${var.project}-sqs-tenants-stream-dlq-${var.environment}"
+  message_retention_seconds = 1209600 # 14 días, el máximo
+  sqs_managed_sse_enabled   = true
+  tags                      = local.common_tags
+}
+
+resource "aws_cloudwatch_metric_alarm" "tenants_stream_dlq" {
+  alarm_name          = "${var.project}-alarm-tenants-stream-dlq-${var.environment}"
+  alarm_description   = "Hay lotes del stream de tenants que no se pudieron publicar en EventBridge. Revisar la cola y reconciliar."
+  namespace           = "AWS/SQS"
+  metric_name         = "ApproximateNumberOfMessagesVisible"
+  dimensions          = { QueueName = aws_sqs_queue.tenants_stream_dlq.name }
   statistic           = "Maximum"
   period              = 300
   evaluation_periods  = 1
@@ -343,6 +430,18 @@ resource "aws_cloudwatch_event_rule" "categories" {
   tags = local.common_tags
 }
 
+resource "aws_cloudwatch_event_rule" "tenants" {
+  name           = "${var.project}-rule-tenants-${var.environment}"
+  event_bus_name = aws_cloudwatch_event_bus.main.name
+  state          = "ENABLED"
+
+  event_pattern = jsonencode({
+    source = ["${var.project}.tenants"]
+  })
+
+  tags = local.common_tags
+}
+
 module "secrets" {
   source      = "../modules/secrets"
   environment = var.environment
@@ -363,6 +462,10 @@ module "secrets" {
     "eventbridge/rule-categories-arn"      = aws_cloudwatch_event_rule.categories.arn
     "dynamodb/categories-write-stream-arn" = module.dynamodb_categories_write.stream_arn
     "sqs/categories-stream-dlq-arn"        = aws_sqs_queue.categories_stream_dlq.arn
+    "cognito/user-pool-arn"                = module.cognito.user_pool_arn
+    "eventbridge/rule-tenants-arn"         = aws_cloudwatch_event_rule.tenants.arn
+    "dynamodb/tenants-write-stream-arn"    = module.dynamodb_tenants_write.stream_arn
+    "sqs/tenants-stream-dlq-arn"           = aws_sqs_queue.tenants_stream_dlq.arn
   }
 }
 
