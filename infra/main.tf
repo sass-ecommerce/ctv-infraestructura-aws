@@ -27,6 +27,10 @@ locals {
     module.dynamodb_users_write.table_arn,
     module.dynamodb_tenants_write.table_arn,
     module.dynamodb_tenants_read.table_arn,
+    module.dynamodb_products_write.table_arn,
+    module.dynamodb_products_read.table_arn,
+    module.dynamodb_collections_write.table_arn,
+    module.dynamodb_collections_read.table_arn,
   ]
 
   # Streams de las tablas de escritura que leen las Lambdas publicadoras
@@ -34,10 +38,14 @@ locals {
   lambda_dynamodb_stream_arns = [
     module.dynamodb_categories_write.stream_arn,
     module.dynamodb_tenants_write.stream_arn,
+    module.dynamodb_products_write.stream_arn,
+    module.dynamodb_collections_write.stream_arn,
   ]
   lambda_stream_dlq_arns = [
     aws_sqs_queue.categories_stream_dlq.arn,
     aws_sqs_queue.tenants_stream_dlq.arn,
+    aws_sqs_queue.products_stream_dlq.arn,
+    aws_sqs_queue.collections_stream_dlq.arn,
   ]
 
   # Parámetros SSM que las Lambdas leen en runtime (p. ej. la URL de Postgres,
@@ -194,6 +202,10 @@ module "dynamodb_users" {
   tags       = local.common_tags
 }
 
+# OBSOLETA: modelo de lectura anterior de products. La reemplaza
+# dynamodb_products_read; se elimina cuando event-rule-products,
+# event-rule-categories y get-dynamodb-products (lambda-users-products-v1)
+# apunten a la tabla nueva.
 module "dynamodb_products" {
   source     = "../modules/dynamodb"
   table_name = "${var.project}-tbl-products-${var.environment}"
@@ -202,6 +214,9 @@ module "dynamodb_products" {
   tags       = local.common_tags
 }
 
+# OBSOLETA: modelo de lectura anterior de collections. La reemplaza
+# dynamodb_collections_read; se elimina cuando event-rule-collections y
+# get-dynamodb-collections (lambda-users-products-v1) apunten a la tabla nueva.
 module "dynamodb_collections" {
   source     = "../modules/dynamodb"
   table_name = "${var.project}-tbl-collections-${var.environment}"
@@ -293,6 +308,58 @@ module "dynamodb_tenants_read" {
   tags                        = local.common_tags
 }
 
+# Products — escritura (lambda-products-v1). Ítems por tenant:
+#   sk = PRODUCT#<uuid>  el producto con sus imágenes (borrado lógico con deletedAt)
+# lambda-collections-v1 la lee (solo lectura) para validar productos y mostrar
+# sus fotos. El stream alimenta a la Lambda que publica product.* en EventBridge.
+module "dynamodb_products_write" {
+  source                        = "../modules/dynamodb"
+  table_name                    = "${var.project}-tbl-products-write-${var.environment}"
+  hash_key                      = "tenantId"
+  range_key                     = "sk"
+  enable_point_in_time_recovery = true
+  deletion_protection_enabled   = true
+  stream_view_type              = "NEW_AND_OLD_IMAGES"
+  tags                          = local.common_tags
+}
+
+# Products — lectura (tienda pública). Misma forma que la tabla obsoleta; la
+# escriben los consumidores de product.* y category.* (lambda-users-products-v1).
+module "dynamodb_products_read" {
+  source                      = "../modules/dynamodb"
+  table_name                  = "${var.project}-tbl-products-read-${var.environment}"
+  hash_key                    = "tenantId"
+  range_key                   = "productId"
+  deletion_protection_enabled = true
+  tags                        = local.common_tags
+}
+
+# Collections — escritura (lambda-collections-v1). Ítems por tenant:
+#   sk = COLLECTION#<uuid>  la colección con sus productos ({ productId, addedAt })
+#                           en el mismo ítem (borrado lógico con deletedAt)
+# El stream alimenta a la Lambda que publica collection.* en EventBridge.
+module "dynamodb_collections_write" {
+  source                        = "../modules/dynamodb"
+  table_name                    = "${var.project}-tbl-collections-write-${var.environment}"
+  hash_key                      = "tenantId"
+  range_key                     = "sk"
+  enable_point_in_time_recovery = true
+  deletion_protection_enabled   = true
+  stream_view_type              = "NEW_AND_OLD_IMAGES"
+  tags                          = local.common_tags
+}
+
+# Collections — lectura (tienda pública). Misma forma que la tabla obsoleta; la
+# escribe el consumidor de collection.* (lambda-users-products-v1).
+module "dynamodb_collections_read" {
+  source                      = "../modules/dynamodb"
+  table_name                  = "${var.project}-tbl-collections-read-${var.environment}"
+  hash_key                    = "tenantId"
+  range_key                   = "collectionId"
+  deletion_protection_enabled = true
+  tags                        = local.common_tags
+}
+
 # ---- SQS (fallidos del stream de categories) ----
 resource "aws_sqs_queue" "categories_stream_dlq" {
   name                      = "${var.project}-sqs-categories-stream-dlq-${var.environment}"
@@ -332,6 +399,52 @@ resource "aws_cloudwatch_metric_alarm" "tenants_stream_dlq" {
   namespace           = "AWS/SQS"
   metric_name         = "ApproximateNumberOfMessagesVisible"
   dimensions          = { QueueName = aws_sqs_queue.tenants_stream_dlq.name }
+  statistic           = "Maximum"
+  period              = 300
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 0
+  treat_missing_data  = "notBreaching"
+  tags                = local.common_tags
+}
+
+# ---- SQS (fallidos del stream de products) ----
+resource "aws_sqs_queue" "products_stream_dlq" {
+  name                      = "${var.project}-sqs-products-stream-dlq-${var.environment}"
+  message_retention_seconds = 1209600 # 14 días, el máximo
+  sqs_managed_sse_enabled   = true
+  tags                      = local.common_tags
+}
+
+resource "aws_cloudwatch_metric_alarm" "products_stream_dlq" {
+  alarm_name          = "${var.project}-alarm-products-stream-dlq-${var.environment}"
+  alarm_description   = "Hay lotes del stream de products que no se pudieron publicar en EventBridge. Revisar la cola y reconciliar."
+  namespace           = "AWS/SQS"
+  metric_name         = "ApproximateNumberOfMessagesVisible"
+  dimensions          = { QueueName = aws_sqs_queue.products_stream_dlq.name }
+  statistic           = "Maximum"
+  period              = 300
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 0
+  treat_missing_data  = "notBreaching"
+  tags                = local.common_tags
+}
+
+# ---- SQS (fallidos del stream de collections) ----
+resource "aws_sqs_queue" "collections_stream_dlq" {
+  name                      = "${var.project}-sqs-collections-stream-dlq-${var.environment}"
+  message_retention_seconds = 1209600 # 14 días, el máximo
+  sqs_managed_sse_enabled   = true
+  tags                      = local.common_tags
+}
+
+resource "aws_cloudwatch_metric_alarm" "collections_stream_dlq" {
+  alarm_name          = "${var.project}-alarm-collections-stream-dlq-${var.environment}"
+  alarm_description   = "Hay lotes del stream de collections que no se pudieron publicar en EventBridge. Revisar la cola y reconciliar."
+  namespace           = "AWS/SQS"
+  metric_name         = "ApproximateNumberOfMessagesVisible"
+  dimensions          = { QueueName = aws_sqs_queue.collections_stream_dlq.name }
   statistic           = "Maximum"
   period              = 300
   evaluation_periods  = 1
@@ -418,6 +531,20 @@ resource "aws_cloudwatch_event_rule" "collections" {
   tags = local.common_tags
 }
 
+# product.deleted → lambda-collections-v1 saca el producto de sus colecciones.
+resource "aws_cloudwatch_event_rule" "collections_product_deleted" {
+  name           = "${var.project}-rule-collections-product-deleted-${var.environment}"
+  event_bus_name = aws_cloudwatch_event_bus.main.name
+  state          = "ENABLED"
+
+  event_pattern = jsonencode({
+    source        = ["${var.project}.products"]
+    "detail-type" = ["product.deleted"]
+  })
+
+  tags = local.common_tags
+}
+
 resource "aws_cloudwatch_event_rule" "categories" {
   name           = "${var.project}-rule-categories-${var.environment}"
   event_bus_name = aws_cloudwatch_event_bus.main.name
@@ -449,23 +576,28 @@ module "secrets" {
   tags        = local.common_tags
 
   string_parameters = {
-    "iam/lambda-role-arn"                  = module.iam_lambda.role_arn
-    "cognito/user-pool-id"                 = module.cognito.user_pool_id
-    "cognito/app-client-id"                = module.cognito.client_id
-    "cognito/domain"                       = aws_cognito_user_pool_domain.this.domain
-    "s3/products-bucket-arn"               = module.s3_products.bucket_arn
-    "cdn/products-domain-name"             = module.cloudfront_products.distribution_domain_name
-    "cdn/products-distribution-id"         = module.cloudfront_products.distribution_id
-    "eventbridge/event-bus-arn"            = aws_cloudwatch_event_bus.main.arn
-    "eventbridge/rule-products-arn"        = aws_cloudwatch_event_rule.products.arn
-    "eventbridge/rule-collections-arn"     = aws_cloudwatch_event_rule.collections.arn
-    "eventbridge/rule-categories-arn"      = aws_cloudwatch_event_rule.categories.arn
-    "dynamodb/categories-write-stream-arn" = module.dynamodb_categories_write.stream_arn
-    "sqs/categories-stream-dlq-arn"        = aws_sqs_queue.categories_stream_dlq.arn
-    "cognito/user-pool-arn"                = module.cognito.user_pool_arn
-    "eventbridge/rule-tenants-arn"         = aws_cloudwatch_event_rule.tenants.arn
-    "dynamodb/tenants-write-stream-arn"    = module.dynamodb_tenants_write.stream_arn
-    "sqs/tenants-stream-dlq-arn"           = aws_sqs_queue.tenants_stream_dlq.arn
+    "iam/lambda-role-arn"                              = module.iam_lambda.role_arn
+    "cognito/user-pool-id"                             = module.cognito.user_pool_id
+    "cognito/app-client-id"                            = module.cognito.client_id
+    "cognito/domain"                                   = aws_cognito_user_pool_domain.this.domain
+    "s3/products-bucket-arn"                           = module.s3_products.bucket_arn
+    "cdn/products-domain-name"                         = module.cloudfront_products.distribution_domain_name
+    "cdn/products-distribution-id"                     = module.cloudfront_products.distribution_id
+    "eventbridge/event-bus-arn"                        = aws_cloudwatch_event_bus.main.arn
+    "eventbridge/rule-products-arn"                    = aws_cloudwatch_event_rule.products.arn
+    "eventbridge/rule-collections-arn"                 = aws_cloudwatch_event_rule.collections.arn
+    "eventbridge/rule-categories-arn"                  = aws_cloudwatch_event_rule.categories.arn
+    "dynamodb/categories-write-stream-arn"             = module.dynamodb_categories_write.stream_arn
+    "sqs/categories-stream-dlq-arn"                    = aws_sqs_queue.categories_stream_dlq.arn
+    "cognito/user-pool-arn"                            = module.cognito.user_pool_arn
+    "eventbridge/rule-tenants-arn"                     = aws_cloudwatch_event_rule.tenants.arn
+    "dynamodb/tenants-write-stream-arn"                = module.dynamodb_tenants_write.stream_arn
+    "sqs/tenants-stream-dlq-arn"                       = aws_sqs_queue.tenants_stream_dlq.arn
+    "dynamodb/products-write-stream-arn"               = module.dynamodb_products_write.stream_arn
+    "sqs/products-stream-dlq-arn"                      = aws_sqs_queue.products_stream_dlq.arn
+    "dynamodb/collections-write-stream-arn"            = module.dynamodb_collections_write.stream_arn
+    "sqs/collections-stream-dlq-arn"                   = aws_sqs_queue.collections_stream_dlq.arn
+    "eventbridge/rule-collections-product-deleted-arn" = aws_cloudwatch_event_rule.collections_product_deleted.arn
   }
 }
 
