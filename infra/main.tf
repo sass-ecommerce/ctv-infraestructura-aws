@@ -18,10 +18,6 @@ locals {
   # patrón anterior table/ctv-*-<env> también alcanzaba la tabla de locks del
   # state de Terraform (ctv-terraform-state-lock-<env>).
   lambda_dynamodb_table_arns = [
-    module.dynamodb_users.table_arn,
-    module.dynamodb_products.table_arn,
-    module.dynamodb_collections.table_arn,
-    module.dynamodb_categories.table_arn,
     module.dynamodb_categories_write.table_arn,
     module.dynamodb_categories_read.table_arn,
     module.dynamodb_users_write.table_arn,
@@ -48,9 +44,6 @@ locals {
     aws_sqs_queue.collections_stream_dlq.arn,
   ]
 
-  # Parámetros SSM que las Lambdas leen en runtime (p. ej. la URL de Postgres,
-  # SecureString creado a mano en /<env>/ctv/database/postgres-url).
-  lambda_ssm_runtime_parameter_arn = "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/${var.environment}/${var.project}/database/*"
 }
 
 # ---- S3 ----
@@ -164,13 +157,6 @@ module "iam_lambda" {
       },
       {
         Effect = "Allow"
-        # Lectura en runtime de secretos de base de datos. SecureString con la
-        # clave administrada aws/ssm: no requiere kms:Decrypt explícito.
-        Action   = "ssm:GetParameter"
-        Resource = local.lambda_ssm_runtime_parameter_arn
-      },
-      {
-        Effect = "Allow"
         # ListUsers y AdminLinkProviderForUser: el trigger Pre Sign-up vincula
         # una identidad nueva de Google con el usuario nativo (email/contraseña)
         # del mismo email, en vez de dejar que Cognito cree un segundo usuario.
@@ -191,51 +177,6 @@ module "iam_lambda" {
 }
 
 # ---- DynamoDB ----
-# OBSOLETA: copia de usuarios que escribe el backend Nest (users.service.ts) y
-# que nadie lee. La reemplaza dynamodb_users_write; se elimina cuando se quiten
-# los módulos users y tenants de Nest.
-module "dynamodb_users" {
-  source     = "../modules/dynamodb"
-  table_name = "${var.project}-tbl-users-${var.environment}"
-  hash_key   = "id"
-  range_key  = "sub"
-  tags       = local.common_tags
-}
-
-# OBSOLETA: modelo de lectura anterior de products. La reemplaza
-# dynamodb_products_read; se elimina cuando event-rule-products,
-# event-rule-categories y get-dynamodb-products (lambda-users-products-v1)
-# apunten a la tabla nueva.
-module "dynamodb_products" {
-  source     = "../modules/dynamodb"
-  table_name = "${var.project}-tbl-products-${var.environment}"
-  hash_key   = "tenantId"
-  range_key  = "productId"
-  tags       = local.common_tags
-}
-
-# OBSOLETA: modelo de lectura anterior de collections. La reemplaza
-# dynamodb_collections_read; se elimina cuando event-rule-collections y
-# get-dynamodb-collections (lambda-users-products-v1) apunten a la tabla nueva.
-module "dynamodb_collections" {
-  source     = "../modules/dynamodb"
-  table_name = "${var.project}-tbl-collections-${var.environment}"
-  hash_key   = "tenantId"
-  range_key  = "collectionId"
-  tags       = local.common_tags
-}
-
-# OBSOLETA: modelo de lectura anterior. La reemplaza dynamodb_categories_read;
-# se elimina cuando event-rule-categories, event-rule-products y
-# get-dynamodb-categories (lambda-users-products-v1) apunten a la tabla nueva.
-module "dynamodb_categories" {
-  source     = "../modules/dynamodb"
-  table_name = "${var.project}-tbl-categories-${var.environment}"
-  hash_key   = "tenantId"
-  range_key  = "categoryId"
-  tags       = local.common_tags
-}
-
 # Convención CQRS por módulo migrado desde Postgres:
 #   ctv-tbl-<entidad>-write-<env>: fuente de verdad, la escribe la API (Lambda).
 #   ctv-tbl-<entidad>-read-<env>:  proyección para lectura, la escriben los
