@@ -26,3 +26,11 @@ Excepciones y particularidades:
 - El rol compartido tiene `cognito-idp:AdminUpdateUserAttributes` y `AdminDeleteUser` sobre el user pool: `custom:id`, `custom:tenantId`, nombres y borrado de cuenta los escriben las Lambdas, no el usuario.
 
 Las tablas sin sufijo (`ctv-tbl-categories-<env>`, `ctv-tbl-users-<env>`, etc.) son el modelo de lectura anterior y se eliminan cuando sus Lambdas pasan a la tabla `-read-`. Para eliminar una tabla con `deletion_protection_enabled`, primero hay que desactivarlo en un apply aparte.
+
+## Amplify Hosting (tienda pública)
+
+`module.amplify_customer_web` (`modules/amplify_app`) publica `customer-web-chapa-tu-venta` con render en servidor: app, rama (`develop` → dev) y dominio con su comodín (`dev.chapatuventa.shop` y `*.dev.chapatuventa.shop`), porque cada tienda es un subdominio. Por ahora solo existe en dev (`local.customer_web_by_env`); prod se agrega con sus APIs.
+
+- El DNS de `chapatuventa.shop` está en **Namecheap**, no en Route 53: el apply no espera la verificación (`wait_for_verification = false`) y los registros se crean a mano con los outputs `customer_web_certificate_dns_record` y `customer_web_dns_records`. No borrar el CNAME de validación: Amplify lo necesita para renovar el certificado.
+- `amplify_github_token` sale del secret `AMPLIFY_GITHUB_TOKEN` (token fine-grained con Webhooks y Administration en lectura y escritura sobre `customer-web-chapa-tu-venta`). Solo se usa al crear la app, para el webhook y la deploy key del repo (`ignore_changes = [access_token]`); después se puede revocar.
+- Las variables de entorno de la app se definen aquí. El build lo define `amplify.yml` en el repo de la app.

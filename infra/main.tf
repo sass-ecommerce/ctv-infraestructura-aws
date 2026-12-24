@@ -542,3 +542,52 @@ module "secrets" {
   }
 }
 
+
+# ---------------------------------------------------------------------------
+# Tienda pública (customer-web-chapa-tu-venta) en Amplify Hosting
+# ---------------------------------------------------------------------------
+# Cada tienda es <slug>.<dominio>: el dominio se publica con su comodín. El DNS
+# de chapatuventa.shop está en Namecheap, así que los registros (validación del
+# certificado y CNAME del dominio y del comodín) se crean a mano con los
+# outputs customer_web_*. Por ahora solo dev; prod se agrega al pasar a main,
+# con sus propias APIs.
+locals {
+  customer_web_by_env = {
+    dev = {
+      branch = "develop"
+      stage  = "DEVELOPMENT"
+      domain = "dev.chapatuventa.shop"
+      environment_variables = {
+        ROOT_DOMAIN                           = "dev.chapatuventa.shop"
+        NEXT_PUBLIC_DISABLE_SUBDOMAIN_REWRITE = "false"
+        CART_ENABLED                          = "false"
+        LOGIN_ENABLED                         = "false"
+        NEXT_PUBLIC_API_URL                   = "https://7l46vo6djc.execute-api.us-east-1.amazonaws.com/dev"
+        NEXT_PUBLIC_CATEGORIES_API_URL        = "https://iy94gtrit0.execute-api.us-east-1.amazonaws.com/dev"
+        NEXT_PUBLIC_COLLECTIONS_API_URL       = "https://vo9c3ppa1l.execute-api.us-east-1.amazonaws.com/dev"
+        NEXT_PUBLIC_TENANTS_API_URL           = "https://21m8yp5m9a.execute-api.us-east-1.amazonaws.com/dev"
+      }
+    }
+  }
+  customer_web_enabled = contains(keys(local.customer_web_by_env), var.environment)
+  customer_web         = local.customer_web_by_env[local.customer_web_enabled ? var.environment : "dev"]
+}
+
+module "amplify_customer_web" {
+  source = "../modules/amplify_app"
+  count  = local.customer_web_enabled ? 1 : 0
+
+  name                = "${var.project}-amplify-customer-web-${var.environment}"
+  repository          = "https://github.com/sass-ecommerce/customer-web-chapa-tu-venta"
+  github_access_token = var.amplify_github_token
+  branch_name         = local.customer_web.branch
+  stage               = local.customer_web.stage
+  domain_name         = local.customer_web.domain
+
+  environment_variables = merge(local.customer_web.environment_variables, {
+    NEXT_PUBLIC_COGNITO_USER_POOL_ID = module.cognito.user_pool_id
+    NEXT_PUBLIC_COGNITO_CLIENT_ID    = module.cognito.client_id
+  })
+
+  tags = local.common_tags
+}

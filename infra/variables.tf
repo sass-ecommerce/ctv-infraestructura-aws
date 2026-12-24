@@ -30,3 +30,10 @@ variable "google_client_secret" {
   description = "OAuth Client Secret for the Google Cognito identity provider (from GitHub secret GOOGLE_SECRET_CLIENT, injected as TF_VAR_google_client_secret)"
   sensitive   = true
 }
+
+variable "amplify_github_token" {
+  type        = string
+  description = "Token de GitHub con el que Amplify conecta el repo de customer-web (crea el webhook y la deploy key). Solo se usa al crear la app (GitHub secret AMPLIFY_GITHUB_TOKEN, inyectado como TF_VAR_amplify_github_token)"
+  sensitive   = true
+  default     = ""
+}
