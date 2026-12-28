@@ -550,7 +550,8 @@ module "secrets" {
 # de chapatuventa.shop está en Namecheap, así que los registros (validación del
 # certificado y CNAME del dominio y del comodín) se crean a mano con los
 # outputs customer_web_*. Por ahora solo dev; prod se agrega al pasar a main,
-# con sus propias APIs.
+# con sus propias APIs. STORE_API_URL es la API única (ctv-infrastructure-api-01);
+# las NEXT_PUBLIC_*API_URL son las anteriores y se quitan cuando la web no las use.
 locals {
   customer_web_by_env = {
     dev = {
@@ -562,6 +563,7 @@ locals {
         NEXT_PUBLIC_DISABLE_SUBDOMAIN_REWRITE = "false"
         CART_ENABLED                          = "false"
         LOGIN_ENABLED                         = "false"
+        STORE_API_URL                         = "https://api-dev.chapatuventa.shop/v1/store"
         NEXT_PUBLIC_API_URL                   = "https://7l46vo6djc.execute-api.us-east-1.amazonaws.com/dev"
         NEXT_PUBLIC_CATEGORIES_API_URL        = "https://iy94gtrit0.execute-api.us-east-1.amazonaws.com/dev"
         NEXT_PUBLIC_COLLECTIONS_API_URL       = "https://vo9c3ppa1l.execute-api.us-east-1.amazonaws.com/dev"
