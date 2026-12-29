@@ -240,7 +240,7 @@ module "dynamodb_tenants_write" {
 }
 
 # Tenants — lectura (tienda pública, GET /tenants/by-domain). Reemplaza la caché
-# de Redis de Nest. La escribe el consumidor de tenant.* (lambda-users-products-v1).
+# de Redis de Nest. La escribe el consumidor de tenant.* (lambda-event-rule-v1).
 module "dynamodb_tenants_read" {
   source                      = "../modules/dynamodb"
   table_name                  = "${var.project}-tbl-tenants-read-${var.environment}"
@@ -265,7 +265,7 @@ module "dynamodb_products_write" {
 }
 
 # Products — lectura (tienda pública). Misma forma que la tabla obsoleta; la
-# escriben los consumidores de product.* y category.* (lambda-users-products-v1).
+# escriben los consumidores de product.* y category.* (lambda-event-rule-v1).
 module "dynamodb_products_read" {
   source                      = "../modules/dynamodb"
   table_name                  = "${var.project}-tbl-products-read-${var.environment}"
@@ -291,7 +291,7 @@ module "dynamodb_collections_write" {
 }
 
 # Collections — lectura (tienda pública). Misma forma que la tabla obsoleta; la
-# escribe el consumidor de collection.* (lambda-users-products-v1).
+# escribe el consumidor de collection.* (lambda-event-rule-v1).
 module "dynamodb_collections_read" {
   source                      = "../modules/dynamodb"
   table_name                  = "${var.project}-tbl-collections-read-${var.environment}"
@@ -564,10 +564,6 @@ locals {
         CART_ENABLED                          = "false"
         LOGIN_ENABLED                         = "false"
         STORE_API_URL                         = "https://api-dev.chapatuventa.shop/v1/store"
-        NEXT_PUBLIC_API_URL                   = "https://7l46vo6djc.execute-api.us-east-1.amazonaws.com/dev"
-        NEXT_PUBLIC_CATEGORIES_API_URL        = "https://iy94gtrit0.execute-api.us-east-1.amazonaws.com/dev"
-        NEXT_PUBLIC_COLLECTIONS_API_URL       = "https://vo9c3ppa1l.execute-api.us-east-1.amazonaws.com/dev"
-        NEXT_PUBLIC_TENANTS_API_URL           = "https://21m8yp5m9a.execute-api.us-east-1.amazonaws.com/dev"
       }
     }
   }
