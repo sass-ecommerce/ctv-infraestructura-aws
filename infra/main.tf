@@ -396,6 +396,15 @@ resource "aws_cloudwatch_metric_alarm" "collections_stream_dlq" {
 }
 
 # ---- Cognito ----
+# URLs del panel web (web-chapa-tu-venta) para el login con Google. Prod queda
+# sin URLs, solo con correo, hasta que el panel tenga su dominio.
+locals {
+  seller_web_origins = {
+    dev = ["http://localhost:3000"]
+  }
+  seller_web_urls = lookup(local.seller_web_origins, var.environment, [])
+}
+
 module "cognito" {
   source                   = "../modules/cognito"
   name                     = "${var.project}-user-pool-${var.environment}"
@@ -407,7 +416,12 @@ module "cognito" {
   # custom:tenantId quedan fuera: los asigna el backend con
   # AdminUpdateUserAttributes, que no depende de esta lista.
   write_attributes = ["email", "given_name", "family_name", "name"]
-  tags             = local.common_tags
+
+  web_client_name   = "${var.project}-web-client-${var.environment}"
+  web_callback_urls = [for origin in local.seller_web_urls : "${origin}/auth/callback"]
+  web_logout_urls   = [for origin in local.seller_web_urls : "${origin}/sign-in"]
+
+  tags = local.common_tags
 }
 
 # Hosted UI (classic) domain, used for federated login (e.g. Google) via OAuth2 authorize/token endpoints.
@@ -520,6 +534,7 @@ module "secrets" {
     "iam/lambda-role-arn"                              = module.iam_lambda.role_arn
     "cognito/user-pool-id"                             = module.cognito.user_pool_id
     "cognito/app-client-id"                            = module.cognito.client_id
+    "cognito/web-client-id"                            = module.cognito.web_client_id
     "cognito/domain"                                   = aws_cognito_user_pool_domain.this.domain
     "s3/products-bucket-arn"                           = module.s3_products.bucket_arn
     "cdn/products-domain-name"                         = module.cloudfront_products.distribution_domain_name
