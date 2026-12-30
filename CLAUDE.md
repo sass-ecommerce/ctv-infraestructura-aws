@@ -40,6 +40,6 @@ Las tablas sin sufijo (`ctv-tbl-categories-<env>`, `ctv-tbl-users-<env>`, etc.) 
 La app móvil y el panel web comparten el user pool `ctv-user-pool-<env>` (mismos usuarios, Google y triggers). Cada uno tiene su app client en `modules/cognito`:
 
 - `ctv-app-client-<env>` (app), SSM `cognito/app-client-id`.
-- `ctv-web-client-<env>` (panel `web-chapa-tu-venta`), SSM `cognito/web-client-id`: solo SRP, sesión de 7 días. Las URLs de regreso de Google salen de `local.seller_web_origins`; al publicar el panel se agrega ahí su dominio.
+- `ctv-web-client-<env>` (panel `web-chapa-tu-venta`), SSM `cognito/web-client-id`: solo SRP, sesión de 7 días. Las URLs de regreso de Google salen de `local.seller_web_origins`; al publicar el panel se agrega ahí su dominio. La misma lista permite que el navegador suba fotos al bucket de productos (CORS, solo `PUT`).
 
 `lambda-authorizer-v1` acepta los tokens de ambos: lee los dos parámetros, así que este repo se aplica primero.
