@@ -580,6 +580,10 @@ locals {
         CART_ENABLED                          = "false"
         LOGIN_ENABLED                         = "false"
         STORE_API_URL                         = "https://api-dev.chapatuventa.shop/v1/store"
+        # Apariencia por temporada: "new-year" o "beach" (carpeta themes/ de la web).
+        # Para volver a la tienda normal, quitar esta línea. Se aplica en el
+        # siguiente despliegue de Amplify.
+        STORE_THEME = "new-year"
       }
     }
   }
