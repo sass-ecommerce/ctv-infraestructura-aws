@@ -401,7 +401,7 @@ resource "aws_cloudwatch_metric_alarm" "collections_stream_dlq" {
 # de fotos al bucket. Prod queda sin URLs hasta que el panel tenga su dominio.
 locals {
   seller_web_origins = {
-    dev = ["http://localhost:3000"]
+    dev = ["http://localhost:3000", "https://panel-dev.chapatuventa.shop"]
   }
   seller_web_urls = lookup(local.seller_web_origins, var.environment, [])
 }
@@ -602,6 +602,51 @@ module "amplify_customer_web" {
     NEXT_PUBLIC_COGNITO_USER_POOL_ID = module.cognito.user_pool_id
     NEXT_PUBLIC_COGNITO_CLIENT_ID    = module.cognito.client_id
   })
+
+  tags = local.common_tags
+}
+
+# ---------------------------------------------------------------------------
+# Panel de vendedores (web-chapa-tu-venta) en Amplify Hosting
+# ---------------------------------------------------------------------------
+# Su dominio también debe estar en local.seller_web_origins (login con Google y
+# subida de fotos). Registros DNS a mano en Namecheap, con los outputs
+# seller_web_*. Por ahora solo dev; en prod será panel.chapatuventa.shop.
+locals {
+  seller_web_by_env = {
+    dev = {
+      branch       = "develop"
+      stage        = "DEVELOPMENT"
+      domain       = "panel-dev.chapatuventa.shop"
+      api_url      = "https://api-dev.chapatuventa.shop/v1"
+      store_domain = "dev.chapatuventa.shop"
+    }
+  }
+  seller_web_enabled = contains(keys(local.seller_web_by_env), var.environment)
+  seller_web         = local.seller_web_by_env[local.seller_web_enabled ? var.environment : "dev"]
+}
+
+module "amplify_seller_web" {
+  source = "../modules/amplify_app"
+  count  = local.seller_web_enabled ? 1 : 0
+
+  name                = "${var.project}-amplify-seller-web-${var.environment}"
+  repository          = "https://github.com/sass-ecommerce/web-chapa-tu-venta"
+  github_access_token = var.amplify_github_token
+  branch_name         = local.seller_web.branch
+  stage               = local.seller_web.stage
+  domain_name         = local.seller_web.domain
+  wildcard_domain     = false
+
+  # Las mismas de .env.example en el repo del panel.
+  environment_variables = {
+    API_URL                          = local.seller_web.api_url
+    UPLOADS_ORIGIN                   = "https://${module.s3_products.bucket_regional_domain_name}"
+    NEXT_PUBLIC_STORE_WEB_DOMAIN     = local.seller_web.store_domain
+    NEXT_PUBLIC_COGNITO_USER_POOL_ID = module.cognito.user_pool_id
+    NEXT_PUBLIC_COGNITO_CLIENT_ID    = module.cognito.web_client_id
+    NEXT_PUBLIC_COGNITO_DOMAIN       = "${aws_cognito_user_pool_domain.this.domain}.auth.${var.aws_region}.amazoncognito.com"
+  }
 
   tags = local.common_tags
 }
