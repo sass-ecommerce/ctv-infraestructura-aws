@@ -26,7 +26,13 @@ variable "stage" {
 
 variable "domain_name" {
   type        = string
-  description = "Dominio propio; también se publica su comodín (*.<dominio>)"
+  description = "Dominio propio"
+}
+
+variable "wildcard_domain" {
+  type        = bool
+  description = "Publica también el comodín (*.<dominio>)"
+  default     = true
 }
 
 variable "environment_variables" {

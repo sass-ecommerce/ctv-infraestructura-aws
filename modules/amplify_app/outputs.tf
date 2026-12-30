@@ -13,6 +13,6 @@ output "certificate_verification_dns_record" {
 }
 
 output "sub_domain_dns_records" {
-  description = "CNAME del dominio y del comodín hacia Amplify (crearlos en el DNS)"
+  description = "CNAME del dominio (y del comodín, si tiene) hacia Amplify (crearlos en el DNS)"
   value       = [for s in aws_amplify_domain_association.this.sub_domain : s.dns_record]
 }

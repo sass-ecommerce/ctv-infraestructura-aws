@@ -1,6 +1,6 @@
 # App de Amplify Hosting con render en servidor (Next.js SSR), una rama
-# conectada al repo y un dominio propio con su comodín (*.<dominio>), para las
-# tiendas por subdominio. El build lo define amplify.yml del repo.
+# conectada al repo y un dominio propio, con comodín (*.<dominio>) si cada
+# tienda usa un subdominio. El build lo define amplify.yml del repo.
 
 # Rol con el que Amplify escribe los logs del servidor (SSR) en CloudWatch.
 resource "aws_iam_role" "service" {
@@ -84,15 +84,17 @@ resource "aws_amplify_domain_association" "this" {
     type = "AMPLIFY_MANAGED"
   }
 
-  # El dominio mismo (prefijo vacío) y el comodín: cada tienda es
-  # <slug>.<dominio>.
+  # El dominio mismo (prefijo vacío) y, si se pide, el comodín.
   sub_domain {
     branch_name = aws_amplify_branch.this.branch_name
     prefix      = ""
   }
 
-  sub_domain {
-    branch_name = aws_amplify_branch.this.branch_name
-    prefix      = "*"
+  dynamic "sub_domain" {
+    for_each = var.wildcard_domain ? ["*"] : []
+    content {
+      branch_name = aws_amplify_branch.this.branch_name
+      prefix      = sub_domain.value
+    }
   }
 }

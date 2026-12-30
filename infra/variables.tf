@@ -33,7 +33,7 @@ variable "google_client_secret" {
 
 variable "amplify_github_token" {
   type        = string
-  description = "Token de GitHub con el que Amplify conecta el repo de customer-web (crea el webhook y la deploy key). Solo se usa al crear la app (GitHub secret AMPLIFY_GITHUB_TOKEN, inyectado como TF_VAR_amplify_github_token)"
+  description = "Token de GitHub con el que Amplify conecta los repos de las webs (crea el webhook y la deploy key). Solo se usa al crear la app (GitHub secret AMPLIFY_GITHUB_TOKEN, inyectado como TF_VAR_amplify_github_token)"
   sensitive   = true
   default     = ""
 }
