@@ -1,91 +1,49 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+## Backend de Terraform
 
-## Project Overview
+`infra/backend.tf` declara un backend `s3` sin `bucket`/`key` hardcodeados a propósito — esos valores se inyectan vía `-backend-config` en el pipeline de CI (`.github/workflows/`), no localmente.
 
-Terraform-managed AWS infrastructure for **chapa-tu-venta** (`ctv`). Terraform >= 1.10.0, AWS provider ~> 6.0, region `us-east-1`.
+**No intentar `terraform init`/`plan`/`apply` contra el backend real desde el entorno local.** No hay credenciales de AWS ni bucket de state disponibles aquí. Para verificar cambios de Terraform localmente, limitarse a:
+- `terraform fmt -recursive`
+- `terraform validate` a nivel de módulo individual, con `terraform init -backend=false` dentro del módulo (por ejemplo `modules/cloudfront/`)
 
-## Commands
+`terraform validate` en la raíz de `infra/` va a fallar por el backend incompleto (falta `bucket`/`key`) incluso con `-backend=false` — es un falso negativo esperado de este repo, no un error real de la configuración. No hay que "arreglarlo" agregando bucket/key dummy ni tocando `backend.tf`.
 
-```bash
-# Format all .tf files (always run before committing)
-terraform fmt -recursive
+El plan real (`terraform plan`) se ejecuta en CI, donde sí están las credenciales y el `-backend-config` correcto.
 
-# Validate syntax without connecting to AWS
-terraform validate
+## Tablas DynamoDB (CQRS)
 
-# Plan and apply locally (environment passed via -var)
-cd infra
-terraform init -backend-config="bucket=ctv-terraform-state-dev" -backend-config="key=dev/terraform.tfstate"
-terraform plan -var="environment=dev"
-terraform apply -var="environment=dev" -auto-approve
+Cada módulo que se migra desde Postgres (backend Nest) tiene dos tablas:
 
-# Bootstrap (one-time, creates the remote state S3 bucket)
-cd bootstrap
-terraform init
-terraform apply -auto-approve
-```
+- `ctv-tbl-<entidad>-write-<env>`: fuente de verdad, la escribe solo la Lambda de la API del módulo. PITR y protección contra borrado activados. Su stream (`NEW_AND_OLD_IMAGES`) alimenta a la Lambda que publica los eventos `<entidad>.*` en EventBridge.
+- `ctv-tbl-<entidad>-read-<env>`: proyección para lectura (tienda pública), la escriben solo los consumidores de EventBridge. Se puede reconstruir re-publicando los eventos.
 
-## Architecture
+Excepciones y particularidades:
 
-### Directory Layout
+- **users** tiene solo tabla de escritura (`ctv-tbl-users-write-<env>`, sin stream): ningún consumidor externo lee usuarios. La escriben `lambda-users-v1` y, por decisión explícita, también los triggers Post Confirmation y Post Authentication de `lambda-cognito-triggers-v1`, con el mismo formato de ítem.
+- **users** y **tenants** usan claves genéricas `pk`/`sk`, porque el email y el dominio son únicos en todo el sistema y su reserva necesita su propia partición (`EMAIL#<email>`, `DOMAIN#<domain>`). La lectura de tenants (`ctv-tbl-tenants-read-<env>`) tiene como clave el dominio.
+- El rol compartido tiene `cognito-idp:AdminUpdateUserAttributes` y `AdminDeleteUser` sobre el user pool: `custom:id`, `custom:tenantId`, nombres y borrado de cuenta los escriben las Lambdas, no el usuario.
 
-- `bootstrap/` — Creates the S3 bucket for remote Terraform state. Run once per AWS account.
-- `infra/` — Single root module for all environments. `terraform.tfvars` is committed with dev defaults; `environment` is the only variable that differs between envs.
-- Reusable modules live in a **separate private GitHub repository**: `sass-ecommerce/ctv-infraestructura-terraform-modules-01` (modules: `iam`, `s3`, `lambda`, `api_gateway`, `dynamodb`, `cognito`, `secrets`).
+Las tablas sin sufijo (`ctv-tbl-categories-<env>`, `ctv-tbl-users-<env>`, etc.) son el modelo de lectura anterior y se eliminan cuando sus Lambdas pasan a la tabla `-read-`. Para eliminar una tabla con `deletion_protection_enabled`, primero hay que desactivarlo en un apply aparte.
 
-### Module Sources
+## Amplify Hosting (tienda pública)
 
-Module sources in `main.tf` use a shorthand form (`sass-ecommerce/<repo>/modules/<name>`) that works locally when git credentials are configured. CI rewrites them at runtime via `sed` to explicit git URLs pinned to a branch:
+`module.amplify_customer_web` (`modules/amplify_app`) publica `customer-web-chapa-tu-venta` con render en servidor: app, rama (`develop` → dev) y dominio con su comodín (`dev.chapatuventa.shop` y `*.dev.chapatuventa.shop`), porque cada tienda es un subdominio. Por ahora solo existe en dev (`local.customer_web_by_env`); prod se agrega con sus APIs.
 
-- `develop` branch → modules pinned to `?ref=develop`
-- `main` branch → modules pinned to `?ref=main`
+- El DNS de `chapatuventa.shop` está en **Namecheap**, no en Route 53: el apply no espera la verificación (`wait_for_verification = false`) y los registros se crean a mano con los outputs `customer_web_certificate_dns_record` y `customer_web_dns_records`. No borrar el CNAME de validación: Amplify lo necesita para renovar el certificado.
+- `amplify_github_token` sale del secret `AMPLIFY_GITHUB_TOKEN` (token fine-grained con Webhooks y Administration en lectura y escritura sobre `customer-web-chapa-tu-venta`). Solo se usa al crear la app, para el webhook y la deploy key del repo (`ignore_changes = [access_token]`); después se puede revocar.
+- Las variables de entorno de la app se definen aquí. El build lo define `amplify.yml` en el repo de la app.
 
-This rewrite is transparent locally but must be kept in mind when reading CI logs.
+## Amplify Hosting (panel de vendedores)
 
-### Environment Strategy
+`module.amplify_seller_web` publica `web-chapa-tu-venta` en `panel-dev.chapatuventa.shop` con el mismo módulo, sin comodín. Mismas reglas de DNS y de token que la tienda pública: antes del primer apply, el token de `AMPLIFY_GITHUB_TOKEN` debe tener acceso también a ese repo. Registros en los outputs `seller_web_*`.
 
-One Terraform root (`infra/`) serves both environments. The environment is determined by the branch in CI/CD (`develop` → `dev`, `main` → `prod`) and injected via `-var="environment=<env>"`. The S3 backend bucket and key are also passed dynamically:
+## Cognito: un user pool, dos app clients
 
-- Dev: `bucket=ctv-terraform-state-dev`, `key=dev/terraform.tfstate`
-- Prod: `bucket=ctv-terraform-state-prod`, `key=prod/terraform.tfstate`
+La app móvil y el panel web comparten el user pool `ctv-user-pool-<env>` (mismos usuarios, Google y triggers). Cada uno tiene su app client en `modules/cognito`:
 
-`infra/terraform.tfvars` is committed with dev defaults (`environment=dev`, `project=ctv`, `project_name=chapa-tu-venta`).
+- `ctv-app-client-<env>` (app), SSM `cognito/app-client-id`.
+- `ctv-web-client-<env>` (panel `web-chapa-tu-venta`), SSM `cognito/web-client-id`: solo SRP, sesión de 7 días. Las URLs de regreso de Google salen de `local.seller_web_origins`; ahí va cada dominio del panel. La misma lista permite que el navegador suba fotos al bucket de productos (CORS, solo `PUT`).
 
-### Remote State Backend
-
-S3 with native file locking (`use_lockfile = true`). No DynamoDB lock table — S3 native locking (Terraform 1.10) is used instead.
-
-### Naming Convention
-
-All resources follow `${project}-<resource-type>-${environment}`, e.g. `ctv-lambda-role-dev`. SSM parameters are stored at `/${environment}/${project}/<path>`.
-
-### Module Behaviors Worth Knowing
-
-- **`modules/lambda`** — Always creates a `/aws/lambda/<function_name>` CloudWatch log group and grants API Gateway invoke permission when `api_gateway_execution_arn` is set.
-- **`modules/cognito`** — Uses email as the username attribute with two custom schema attributes (`id`, `tenantId`). Lambda triggers (pre-token generation, post-confirmation) are wired via `data.aws_lambda_function` lookups — **those Lambdas must exist before applying**. Expected names: `ctv-lambda-pre-token-<env>-01` and `ctv-lambda-user-post-confirmation-<env>-01`.
-- **`modules/dynamodb`** — PAY_PER_REQUEST billing, PITR enabled by default, supports optional range key.
-- **`modules/secrets`** — Stores values in SSM Parameter Store (String or SecureString). Currently stores IAM role ARN, Cognito IDs, and S3 products bucket ARN as plain SSM Strings.
-- **`modules/api_gateway`** — HTTP API v2, single `$default` route via AWS_PROXY Lambda integration, auto-deploy enabled.
-
-### CI/CD (GitHub Actions)
-
-Single workflow `.github/workflows/terraform.yml`. Authentication uses OIDC. Three triggers:
-
-| Event | Branch/Input | Environment | Action |
-|-------|-------------|-------------|--------|
-| PR | → `develop` | `dev` | plan + PR comment |
-| PR | → `main` | `prod` | plan + PR comment |
-| Push | `develop` | `dev` | apply |
-| Push | `main` | `prod` | apply |
-| `workflow_dispatch` | manual input | `dev` or `prod` | plan + apply |
-
-Required GitHub secrets: `AWS_ROLE_ARN` (dev), `AWS_ROLE_ARN_PROD` (prod), `TF_MODULES_TOKEN` (GitHub token for private module repo access).
-
-## Adding a New Resource
-
-1. Check the module's `variables.tf` in `sass-ecommerce/ctv-infraestructura-terraform-modules-01`.
-2. Add the `module` block to `infra/main.tf` using the shorthand source format.
-3. If the module exposes outputs needed elsewhere (e.g., an ARN stored in SSM), wire them through the `secrets` module in `infra/main.tf`.
-4. Run `terraform fmt -recursive` then `terraform plan -var="environment=dev"` before committing.
+`lambda-authorizer-v1` acepta los tokens de ambos: lee los dos parámetros, así que este repo se aplica primero.

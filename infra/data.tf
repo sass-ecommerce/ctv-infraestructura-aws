@@ -5,3 +5,5 @@
 # data "aws_lambda_function" "post_confirmation" {
 #   function_name = "${var.project}-lambda-user-post-confirmation-${var.environment}-01"
 # }
+
+data "aws_caller_identity" "current" {}

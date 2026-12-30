@@ -66,6 +66,7 @@ jobs:
     env:
       TF_VAR_google_client_id: ${{ secrets.GOOGLE_CLIENT_ID }}
       TF_VAR_google_client_secret: ${{ secrets.GOOGLE_SECRET_CLIENT }}
+      TF_VAR_amplify_github_token: ${{ secrets.AMPLIFY_GITHUB_TOKEN }}
 
     defaults:
       run:
@@ -166,6 +167,7 @@ jobs:
     env:
       TF_VAR_google_client_id: ${{ secrets.GOOGLE_CLIENT_ID }}
       TF_VAR_google_client_secret: ${{ secrets.GOOGLE_SECRET_CLIENT }}
+      TF_VAR_amplify_github_token: ${{ secrets.AMPLIFY_GITHUB_TOKEN }}
 
     defaults:
       run:
@@ -229,6 +231,7 @@ jobs:
     env:
       TF_VAR_google_client_id: ${{ secrets.GOOGLE_CLIENT_ID }}
       TF_VAR_google_client_secret: ${{ secrets.GOOGLE_SECRET_CLIENT }}
+      TF_VAR_amplify_github_token: ${{ secrets.AMPLIFY_GITHUB_TOKEN }}
 
     defaults:
       run:

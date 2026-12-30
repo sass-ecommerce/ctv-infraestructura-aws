@@ -21,5 +21,10 @@ resource "aws_dynamodb_table" "this" {
     enabled = var.enable_point_in_time_recovery
   }
 
+  deletion_protection_enabled = var.deletion_protection_enabled
+
+  stream_enabled   = var.stream_view_type != null
+  stream_view_type = var.stream_view_type
+
   tags = var.tags
 }
