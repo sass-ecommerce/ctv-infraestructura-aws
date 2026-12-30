@@ -52,6 +52,7 @@ module "s3_products" {
   bucket_name       = "${var.project}-bucket-products-${var.environment}-01"
   environment       = var.environment
   enable_versioning = false
+  upload_origins    = local.seller_web_urls
   tags              = local.common_tags
 }
 
@@ -396,8 +397,8 @@ resource "aws_cloudwatch_metric_alarm" "collections_stream_dlq" {
 }
 
 # ---- Cognito ----
-# URLs del panel web (web-chapa-tu-venta) para el login con Google. Prod queda
-# sin URLs, solo con correo, hasta que el panel tenga su dominio.
+# URLs del panel web (web-chapa-tu-venta) para el login con Google y la subida
+# de fotos al bucket. Prod queda sin URLs hasta que el panel tenga su dominio.
 locals {
   seller_web_origins = {
     dev = ["http://localhost:3000"]

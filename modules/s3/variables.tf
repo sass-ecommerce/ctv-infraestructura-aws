@@ -19,3 +19,9 @@ variable "tags" {
   default     = {}
   description = "Additional tags to apply to the bucket"
 }
+
+variable "upload_origins" {
+  type        = list(string)
+  default     = []
+  description = "Web origins allowed to upload files from the browser with a presigned URL"
+}
